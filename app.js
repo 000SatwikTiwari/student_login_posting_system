@@ -1,10 +1,9 @@
-
-
+```javascript
 require("dotenv").config();
 
 const mongoose = require("mongoose");
 const express = require("express");
-const nodemailer = require("nodemailer");
+const { Resend } = require("resend");
 const crypto = require("crypto");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
@@ -13,6 +12,9 @@ const cookieParser = require("cookie-parser");
 
 app.use(express.json());
 app.use(cookieParser());
+
+// Resend API
+const resend = new Resend(process.env.RESEND_API_KEY);
 
 // Temporary pending users
 const pendingUsers = new Map();
@@ -49,24 +51,22 @@ function generateOTP() {
 }
 
 
-// Gmail Transporter
-const transporter = nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS
-    }
-});
-
-
-// Send OTP
+// Send OTP using Resend API
 async function sendOTP(email, otp) {
-    await transporter.sendMail({
-        from: process.env.EMAIL_USER,
-        to: email,
+
+    const { data, error } = await resend.emails.send({
+        from: "Student App <onboarding@resend.dev>",
+        to: [email],
         subject: "Email Verification OTP",
         text: `Your OTP is ${otp}. It is valid for 5 minutes.`
     });
+
+    if (error) {
+        console.log("Resend error:", error);
+        throw new Error("OTP sending failed");
+    }
+
+    console.log("OTP sent successfully:", data.id);
 }
 
 
@@ -171,33 +171,7 @@ app.post("/verify-email/:OTP", async (req, res) => {
 });
 
 
-// SERVER START
-async function serveron() {
-    try {
-        await mongoose.connect(process.env.MONGODB_URI);
-
-        console.log("MongoDB connected");
-
-        await transporter.verify();
-
-        console.log("Gmail connected");
-
-        const PORT = process.env.PORT || 3000;
-
-        app.listen(PORT, () => {
-            console.log(`Server running on port ${PORT}`);
-        });
-    }
-    catch (e) {
-        console.log(e);
-    }
-}
-
-
-
-
 // LOGIN ROUTE
-
 app.post("/login", async (req, res) => {
     try {
 
@@ -290,7 +264,6 @@ app.post("/login", async (req, res) => {
 
 
 // REFRESH TOKEN ROUTE
-
 app.post("/refresh-token", async (req, res) => {
     try {
 
@@ -340,7 +313,6 @@ app.post("/refresh-token", async (req, res) => {
 
 
 // LOGOUT ROUTE
-
 app.post("/logout", async (req, res) => {
 
     // Clear refresh token cookie
@@ -355,6 +327,8 @@ app.post("/logout", async (req, res) => {
     });
 });
 
+
+// POST SCHEMA
 const postSchema = new mongoose.Schema({
 
     userId: {
@@ -373,6 +347,38 @@ const postSchema = new mongoose.Schema({
 const Post = mongoose.model("Post", postSchema);
 
 
+// AUTH MIDDLEWARE
+function authMiddleware(req, res, next) {
+    try {
+
+        // 1. Authorization header se token lena
+        const authHeader = req.headers.authorization;
+
+        if (!authHeader || !authHeader.startsWith("Bearer ")) {
+            return res.status(401).json({
+                message: "Please login first"
+            });
+        }
+
+        // 2. Bearer ke baad wala token extract karna
+        const token = authHeader.split(" ")[1];
+
+        // 3. Token verify karna
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+        // 4. User ki information request mein store karna
+        req.user = decoded;
+
+        // 5. Next route execute karna
+        next();
+
+    }
+    catch (err) {
+        return res.status(401).json({
+            message: "Invalid or expired token"
+        });
+    }
+}
 
 
 // CREATE POST ROUTE
@@ -415,42 +421,6 @@ app.post("/post", authMiddleware, async (req, res) => {
 });
 
 
-
-
-
-// AUTH MIDDLEWARE
-function authMiddleware(req, res, next) {
-    try {
-
-        // 1. Authorization header se token lena
-        const authHeader = req.headers.authorization;
-
-        if (!authHeader || !authHeader.startsWith("Bearer ")) {
-            return res.status(401).json({
-                message: "Please login first"
-            });
-        }
-
-        // 2. Bearer ke baad wala token extract karna
-        const token = authHeader.split(" ")[1];
-
-        // 3. Token verify karna
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-        // 4. User ki information request mein store karna
-        req.user = decoded;
-
-        // 5. Next route execute karna
-        next();
-
-    }
-    catch (err) {
-        return res.status(401).json({
-            message: "Invalid or expired token"
-        });
-    }
-}
-
 // GET MY POSTS
 app.get("/myposts", authMiddleware, async (req, res) => {
     try {
@@ -469,4 +439,26 @@ app.get("/myposts", authMiddleware, async (req, res) => {
         });
     }
 });
+
+
+// SERVER START
+async function serveron() {
+    try {
+        await mongoose.connect(process.env.MONGODB_URI);
+
+        console.log("MongoDB connected");
+
+        const PORT = process.env.PORT || 3000;
+
+        app.listen(PORT, () => {
+            console.log(`Server running on port ${PORT}`);
+        });
+    }
+    catch (e) {
+        console.log("Server startup error:", e);
+        process.exit(1);
+    }
+}
+
 serveron();
+```
